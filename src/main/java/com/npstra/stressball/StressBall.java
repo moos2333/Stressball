@@ -5,6 +5,8 @@ import com.npstra.stressball.capability.GuiStateCapability;
 import com.npstra.stressball.capability.IGuiState;
 import com.npstra.stressball.client.ClientGuiHandler;
 import com.npstra.stressball.config.ConfigHandler;
+import com.npstra.stressball.items.PressureBallItem;
+import com.npstra.stressball.items.StressBallItem;
 import com.npstra.stressball.network.GuiStateHandler;
 import com.npstra.stressball.network.GuiStateMessage;
 import com.npstra.stressball.proxy.CommonProxy;
@@ -19,9 +21,7 @@ import net.minecraftforge.fml.common.network.NetworkRegistry;
 import net.minecraftforge.fml.common.network.simpleimpl.SimpleNetworkWrapper;
 import net.minecraftforge.fml.relauncher.Side;
 
-import java.util.Map;
 import java.util.UUID;
-import java.util.WeakHashMap;
 
 @Mod(modid = StressBall.MODID, name = StressBall.NAME, version = StressBall.VERSION, dependencies = "required-after:baubles")
 public class StressBall {
@@ -30,7 +30,6 @@ public class StressBall {
     public static final String VERSION = Tags.VERSION;
 
     public static SimpleNetworkWrapper NETWORK;
-    public static final Map<UUID, Integer> LAST_ATTACK_TICK = new WeakHashMap<>();
 
     @SidedProxy(clientSide = "com.npstra.stressball.proxy.ClientProxy", serverSide = "com.npstra.stressball.proxy.CommonProxy")
     public static CommonProxy proxy;
@@ -54,9 +53,16 @@ public class StressBall {
 
     @Mod.EventBusSubscriber(modid = StressBall.MODID)
     public static class EventHandler {
+        /**
+         * Per-player tracking state lives in WeakHashMaps keyed by UUID, but those keys stay
+         * strongly reachable through the server's GameProfile cache, so entries (and the World
+         * reference held by MiningProgress) would otherwise survive until the server restarts.
+         */
         @SubscribeEvent
         public static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
-            LAST_ATTACK_TICK.remove(event.player.getUniqueID());
+            UUID uuid = event.player.getUniqueID();
+            StressBallItem.clearState(uuid);
+            PressureBallItem.clearState(uuid);
         }
     }
 }

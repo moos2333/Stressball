@@ -59,11 +59,14 @@ public class PressureBallItem extends Item implements IBauble {
     private static final int RIGHT_CLICK_INTERVAL = 2;
     private static final int MOVEMENT_COOLDOWN = 10;
     private static final double MOVEMENT_THRESHOLD = 0.001;
+    /** PlayerControllerMP#blockHitDelay: nothing happens for this many ticks after a block breaks. */
+    private static final int BREAK_DELAY_TICKS = 5;
 
     private static final Map<UUID, Integer> LAST_RIGHT_CLICK_TIME = new WeakHashMap<>();
     private static final Map<UUID, Vec3d> LAST_POSITION = new WeakHashMap<>();
     private static final Map<UUID, Integer> MOVEMENT_TIMER = new WeakHashMap<>();
     private static final Map<UUID, MiningProgress> MINING_PROGRESS = new WeakHashMap<>();
+    private static final Map<UUID, Long> MINING_RESUME_TICK = new WeakHashMap<>();
 
     public PressureBallItem() {
         setMaxStackSize(1);
@@ -171,13 +174,12 @@ public class PressureBallItem extends Item implements IBauble {
         Vec3d eyePos = entityPlayer.getPositionEyes(1.0F);
         Vec3d lookVec = entityPlayer.getLook(1.0F);
         Vec3d endPos = eyePos.add(lookVec.scale(ATTACK_RANGE));
-        RayTraceResult blockResult = entityPlayer.world.rayTraceBlocks(eyePos, endPos, false, true, false);
 
-        if (canAttack && performAutoAttack(entityPlayer, uuid, eyePos, lookVec, endPos, blockResult)) {
+        if (canAttack && performAutoAttack(entityPlayer, uuid, eyePos, lookVec, endPos)) {
             return;
         }
         if (canMine) {
-            tryMine(entityPlayer, uuid, mainhand, blockResult);
+            tryMine(entityPlayer, uuid, mainhand, eyePos, endPos);
         }
     }
 
@@ -195,17 +197,17 @@ public class PressureBallItem extends Item implements IBauble {
         }
     }
 
-    private boolean performAutoAttack(EntityPlayer player, UUID uuid, Vec3d eyePos, Vec3d lookVec, Vec3d endPos, RayTraceResult blockResult) {
-        double blockDist = blockResult != null && blockResult.typeOfHit == RayTraceResult.Type.BLOCK
-                ? eyePos.distanceTo(blockResult.hitVec) : ATTACK_RANGE;
-
+    private boolean performAutoAttack(EntityPlayer player, UUID uuid, Vec3d eyePos, Vec3d lookVec, Vec3d endPos) {
         AxisAlignedBB searchBox = player.getEntityBoundingBox()
                 .expand(lookVec.x * ATTACK_RANGE, lookVec.y * ATTACK_RANGE, lookVec.z * ATTACK_RANGE)
                 .grow(1.0);
 
+        // Broad phase first: with nothing nearby (mining, idling) we skip the block trace entirely.
         List<Entity> entities = player.world.getEntitiesWithinAABBExcludingEntity(player, searchBox);
+        if (entities.isEmpty()) return false;
+
         Entity targetEntity = null;
-        double closest = blockDist;
+        double closest = ATTACK_RANGE;
 
         for (Entity entity : entities) {
             if (!entity.canBeCollidedWith() && !entity.canBeAttackedWithItem()) continue;
@@ -230,8 +232,14 @@ public class PressureBallItem extends Item implements IBauble {
                 }
             }
         }
-
         if (targetEntity == null) return false;
+
+        RayTraceResult blockResult = player.world.rayTraceBlocks(eyePos, endPos, false, true, false);
+        if (blockResult != null && blockResult.typeOfHit == RayTraceResult.Type.BLOCK
+                && eyePos.distanceTo(blockResult.hitVec) <= closest) {
+            return false;
+        }
+
         if (targetEntity instanceof EntityLivingBase) {
             EntityLivingBase living = (EntityLivingBase) targetEntity;
             if (living.hurtResistantTime > living.maxHurtResistantTime / 2) return true;
@@ -243,7 +251,17 @@ public class PressureBallItem extends Item implements IBauble {
         return true;
     }
 
-    private void tryMine(EntityPlayer player, UUID uuid, ItemStack mainhand, RayTraceResult blockResult) {
+    private void tryMine(EntityPlayer player, UUID uuid, ItemStack mainhand, Vec3d eyePos, Vec3d endPos) {
+        long now = player.world.getTotalWorldTime();
+
+        // Vanilla keeps clicking into a 5 tick void after every break (PlayerControllerMP#blockHitDelay).
+        Long resumeAt = MINING_RESUME_TICK.get(uuid);
+        if (resumeAt != null) {
+            if (now <= resumeAt) return;
+            MINING_RESUME_TICK.remove(uuid);
+        }
+
+        RayTraceResult blockResult = player.world.rayTraceBlocks(eyePos, endPos, false, true, false);
         if (blockResult == null || blockResult.typeOfHit != RayTraceResult.Type.BLOCK) {
             MINING_PROGRESS.remove(uuid);
             return;
@@ -253,22 +271,46 @@ public class PressureBallItem extends Item implements IBauble {
 
         BlockPos pos = blockResult.getBlockPos();
         IBlockState state = player.world.getBlockState(pos);
+        // Eligibility still uses the item-level check, so the ball keeps refusing to grind away
+        // blocks the tool is not meant for (a pickaxe slowly eating the floor you stand on).
         if (!mainhand.canHarvestBlock(state) && mainhand.getDestroySpeed(state) <= 1.0F) return;
 
+        // Vanilla decides whether anything drops with Block#canHarvestBlock
+        // (ForgeHooks.canHarvestBlock), not with ItemStack#canHarvestBlock.
+        boolean canHarvest = state.getBlock().canHarvestBlock(player.world, pos, player);
+
         MiningProgress progress = MINING_PROGRESS.get(uuid);
-        if (progress == null || !progress.matches(player.world, pos, state, mainhand)) {
+        if (progress != null && !progress.matches(player.world, pos, state, mainhand)) {
+            progress = null;
+        }
+        if (progress == null) {
             progress = new MiningProgress(player.world, pos, state, mainhand);
             MINING_PROGRESS.put(uuid, progress);
         }
 
-        progress.addTicks(1);
+        // Two pressure balls advance the same progress twice per tick; only the first may count.
+        if (progress.lastTick == now) return;
+        progress.lastTick = now;
 
-        if (progress.getCurrentTicks() >= progress.getRequiredTicks()) {
-            if (player.world.destroyBlock(pos, true)) {
+        // Vanilla burns one tick on the initial click of a block (clickBlock zeroes the progress).
+        if (!progress.primed) {
+            progress.primed = true;
+            return;
+        }
+
+        // Accumulate the very same value the client uses, so tool speed, Efficiency, Haste,
+        // Mining Fatigue and the underwater penalty all behave exactly like mining by hand.
+        progress.damage += state.getPlayerRelativeBlockHardness(player, player.world, pos);
+
+        if (progress.damage >= 1.0F) {
+            // World#destroyBlock drops unconditionally; passing the harvest flag makes blocks
+            // you cannot harvest break without items, exactly like PlayerInteractionManager.
+            if (player.world.destroyBlock(pos, canHarvest)) {
                 mainhand.onBlockDestroyed(player.world, state, pos, player);
                 StressBallItem.swingArm(player);
             }
             MINING_PROGRESS.remove(uuid);
+            MINING_RESUME_TICK.put(uuid, now + BREAK_DELAY_TICKS);
         }
     }
 
@@ -282,6 +324,14 @@ public class PressureBallItem extends Item implements IBauble {
         if (entity instanceof EntityOcelot && ((EntityOcelot) entity).isTamed()) return true;
         if (entity instanceof EntityHorse && ((EntityHorse) entity).isTame()) return true;
         return false;
+    }
+
+    public static void clearState(UUID uuid) {
+        LAST_RIGHT_CLICK_TIME.remove(uuid);
+        LAST_POSITION.remove(uuid);
+        MOVEMENT_TIMER.remove(uuid);
+        MINING_PROGRESS.remove(uuid);
+        MINING_RESUME_TICK.remove(uuid);
     }
 
     @Override
@@ -308,11 +358,7 @@ public class PressureBallItem extends Item implements IBauble {
     @Override
     public void onUnequipped(ItemStack itemstack, EntityLivingBase player) {
         player.playSound(SoundEvents.ITEM_ARMOR_EQUIP_DIAMOND, 0.75F, 2.0F);
-        UUID uuid = player.getUniqueID();
-        LAST_RIGHT_CLICK_TIME.remove(uuid);
-        LAST_POSITION.remove(uuid);
-        MOVEMENT_TIMER.remove(uuid);
-        MINING_PROGRESS.remove(uuid);
+        clearState(player.getUniqueID());
     }
 
     @Override
@@ -330,44 +376,20 @@ public class PressureBallItem extends Item implements IBauble {
         private final BlockPos pos;
         private final IBlockState state;
         private final ItemStack tool;
-        private int currentTicks;
-        private final int requiredTicks;
+        private float damage;
+        private long lastTick = Long.MIN_VALUE;
+        private boolean primed;
 
-        public MiningProgress(World world, BlockPos pos, IBlockState state, ItemStack tool) {
+        private MiningProgress(World world, BlockPos pos, IBlockState state, ItemStack tool) {
             this.world = world;
             this.pos = pos;
             this.state = state;
             this.tool = tool.copy();
-            this.currentTicks = 0;
-            this.requiredTicks = calculateRequiredTicks(tool, state);
         }
 
-        private int calculateRequiredTicks(ItemStack tool, IBlockState state) {
-            float hardness = state.getBlockHardness(world, pos);
-            if (hardness < 0) return Integer.MAX_VALUE;
-            float speed = tool.getDestroySpeed(state);
-            if (speed <= 0) return Integer.MAX_VALUE;
-            boolean canHarvest = tool.canHarvestBlock(state);
-            int factor = canHarvest ? 30 : 100;
-            int ticks = (int) Math.ceil((double) hardness * factor / speed);
-            return Math.max(1, ticks);
-        }
-
-        public boolean matches(World world, BlockPos pos, IBlockState state, ItemStack tool) {
+        private boolean matches(World world, BlockPos pos, IBlockState state, ItemStack tool) {
             return this.world == world && this.pos.equals(pos) && this.state == state
                     && ItemStack.areItemStacksEqual(this.tool, tool);
-        }
-
-        public void addTicks(int ticks) {
-            currentTicks += ticks;
-        }
-
-        public int getCurrentTicks() {
-            return currentTicks;
-        }
-
-        public int getRequiredTicks() {
-            return requiredTicks;
         }
     }
 }

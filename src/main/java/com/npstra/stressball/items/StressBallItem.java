@@ -7,6 +7,7 @@ import baubles.api.cap.IBaublesItemHandler;
 import com.npstra.stressball.StressBall;
 import com.npstra.stressball.capability.GuiStateCapability;
 import com.npstra.stressball.capability.IGuiState;
+import com.npstra.stressball.config.ConfigHandler;
 import net.minecraft.client.util.ITooltipFlag;
 import net.minecraft.creativetab.CreativeTabs;
 import net.minecraft.entity.Entity;
@@ -29,6 +30,7 @@ import net.minecraft.network.play.server.SPacketAnimation;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.EnumActionResult;
 import net.minecraft.util.EnumHand;
+import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.util.math.Vec3d;
@@ -139,25 +141,28 @@ public class StressBallItem extends Item implements IBauble {
         if (!player.onGround) return false;
         if (player.isHandActive()) return false;
         if (player.isPlayerSleeping()) return false;
+        // Documented in the README for both baubles, but this class never used to check it.
+        ResourceLocation heldId = player.getHeldItemMainhand().getItem().getRegistryName();
+        if (ConfigHandler.isItemBlacklisted(heldId)) return false;
         return true;
     }
 
     private Entity findTarget(EntityPlayer player) {
-        Vec3d eyePos = player.getPositionEyes(1.0F);
         Vec3d lookVec = player.getLook(1.0F);
-        Vec3d endPos = eyePos.add(lookVec.scale(ATTACK_RANGE));
-
-        RayTraceResult blockHit = player.world.rayTraceBlocks(eyePos, endPos, false, true, false);
-        double blockDist = blockHit != null && blockHit.typeOfHit == RayTraceResult.Type.BLOCK
-                ? eyePos.distanceTo(blockHit.hitVec) : ATTACK_RANGE;
-
         AxisAlignedBB searchBox = player.getEntityBoundingBox()
                 .expand(lookVec.x * ATTACK_RANGE, lookVec.y * ATTACK_RANGE, lookVec.z * ATTACK_RANGE)
                 .grow(1.0);
 
+        // Broad phase first: if nothing is near the player at all (the common case while mining
+        // or idling), the block ray trace below is never needed.
         List<Entity> entities = player.world.getEntitiesWithinAABBExcludingEntity(player, searchBox);
+        if (entities.isEmpty()) return null;
+
+        Vec3d eyePos = player.getPositionEyes(1.0F);
+        Vec3d endPos = eyePos.add(lookVec.scale(ATTACK_RANGE));
+
         Entity targetEntity = null;
-        double closest = blockDist;
+        double closest = ATTACK_RANGE;
 
         for (Entity entity : entities) {
             if (!entity.canBeCollidedWith() && !entity.canBeAttackedWithItem()) continue;
@@ -180,15 +185,32 @@ public class StressBallItem extends Item implements IBauble {
                 }
             }
         }
+        if (targetEntity == null) return null;
+
+        // Occlusion check, deferred until we actually have a candidate. Same result as capping
+        // the search distance up front, just without paying for the trace when there is nothing
+        // to hit.
+        RayTraceResult blockHit = player.world.rayTraceBlocks(eyePos, endPos, false, true, false);
+        if (blockHit != null && blockHit.typeOfHit == RayTraceResult.Type.BLOCK
+                && eyePos.distanceTo(blockHit.hitVec) <= closest) {
+            return null;
+        }
         return targetEntity;
     }
 
     static void swingArm(EntityPlayer player) {
         if (player.world.isRemote) return;
+        // EntityLivingBase#swingArm broadcasts SPacketAnimation through EntityTracker, which does
+        // not reach the attacker itself - hence the explicit packet below.
         player.swingArm(EnumHand.MAIN_HAND);
         if (player instanceof EntityPlayerMP) {
             ((EntityPlayerMP) player).connection.sendPacket(new SPacketAnimation(player, 0));
         }
+    }
+
+    public static void clearState(UUID uuid) {
+        LAST_POSITION.remove(uuid);
+        STAND_TIMER.remove(uuid);
     }
 
     @Override
@@ -215,10 +237,7 @@ public class StressBallItem extends Item implements IBauble {
     @Override
     public void onUnequipped(ItemStack itemstack, EntityLivingBase player) {
         player.playSound(SoundEvents.ITEM_ARMOR_EQUIP_DIAMOND, 0.75F, 2.0F);
-        UUID uuid = player.getUniqueID();
-        StressBall.LAST_ATTACK_TICK.remove(uuid);
-        LAST_POSITION.remove(uuid);
-        STAND_TIMER.remove(uuid);
+        clearState(player.getUniqueID());
     }
 
     @Override
