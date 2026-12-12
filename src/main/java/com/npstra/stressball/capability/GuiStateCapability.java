@@ -28,14 +28,6 @@ public class GuiStateCapability {
         }
     }
 
-    /**
-     * Deliberately <b>not</b> {@code ICapabilitySerializable}: this is transient client state.
-     * Persisting it into the player's NBT (Forge writes entity capabilities into {@code ForgeCaps})
-     * meant that quitting to the title screen while any screen was open left {@code guiOpen = true}
-     * on disk, and since the client only sends a packet when the state <i>changes</i>, the server
-     * would keep believing a GUI was open forever - disabling the Stress Ball until the player
-     * happened to open and close some screen.
-     */
     public static class Provider implements ICapabilityProvider {
         private final IGuiState instance = new Implementation();
         @Override public boolean hasCapability(Capability<?> capability, @Nullable EnumFacing facing) {

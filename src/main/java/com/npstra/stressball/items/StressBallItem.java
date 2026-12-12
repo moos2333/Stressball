@@ -141,7 +141,6 @@ public class StressBallItem extends Item implements IBauble {
         if (!player.onGround) return false;
         if (player.isHandActive()) return false;
         if (player.isPlayerSleeping()) return false;
-        // Documented in the README for both baubles, but this class never used to check it.
         ResourceLocation heldId = player.getHeldItemMainhand().getItem().getRegistryName();
         if (ConfigHandler.isItemBlacklisted(heldId)) return false;
         return true;
@@ -153,8 +152,6 @@ public class StressBallItem extends Item implements IBauble {
                 .expand(lookVec.x * ATTACK_RANGE, lookVec.y * ATTACK_RANGE, lookVec.z * ATTACK_RANGE)
                 .grow(1.0);
 
-        // Broad phase first: if nothing is near the player at all (the common case while mining
-        // or idling), the block ray trace below is never needed.
         List<Entity> entities = player.world.getEntitiesWithinAABBExcludingEntity(player, searchBox);
         if (entities.isEmpty()) return null;
 
@@ -187,9 +184,6 @@ public class StressBallItem extends Item implements IBauble {
         }
         if (targetEntity == null) return null;
 
-        // Occlusion check, deferred until we actually have a candidate. Same result as capping
-        // the search distance up front, just without paying for the trace when there is nothing
-        // to hit.
         RayTraceResult blockHit = player.world.rayTraceBlocks(eyePos, endPos, false, true, false);
         if (blockHit != null && blockHit.typeOfHit == RayTraceResult.Type.BLOCK
                 && eyePos.distanceTo(blockHit.hitVec) <= closest) {
@@ -200,8 +194,6 @@ public class StressBallItem extends Item implements IBauble {
 
     static void swingArm(EntityPlayer player) {
         if (player.world.isRemote) return;
-        // EntityLivingBase#swingArm broadcasts SPacketAnimation through EntityTracker, which does
-        // not reach the attacker itself - hence the explicit packet below.
         player.swingArm(EnumHand.MAIN_HAND);
         if (player instanceof EntityPlayerMP) {
             ((EntityPlayerMP) player).connection.sendPacket(new SPacketAnimation(player, 0));

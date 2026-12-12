@@ -16,12 +16,6 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 
-/**
- * Loads {@code config/stressball.json}.
- *
- * <p>Every list is resolved to {@link ResourceLocation} once at load time, so the per-tick
- * hot path never has to build a String just to look an id up.</p>
- */
 public class ConfigHandler {
     private static final Logger LOGGER = LogManager.getLogger(StressBall.MODID);
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -37,22 +31,18 @@ public class ConfigHandler {
             createDefaultConfig(configFile);
         }
 
-        ConfigData data;
+        ConfigData data = null;
         try {
             String json = new String(Files.readAllBytes(configFile.toPath()), StandardCharsets.UTF_8);
             if (json.startsWith("\uFEFF")) {
-                json = json.substring(1); // tolerate a BOM written by an external editor
+                json = json.substring(1);
             }
             data = GSON.fromJson(json, ConfigData.class);
         } catch (IOException | RuntimeException e) {
-            // A hand-edited file with a typo used to throw out of preInit and kill the game.
-            // Keep whatever was loaded before (empty on first load) and carry on.
-            LOGGER.error("Failed to read {}, keeping current settings", configFile, e);
-            return;
+            LOGGER.error("Failed to read {}, using defaults", configFile, e);
         }
-
         if (data == null) {
-            return;
+            data = createDefaultData();
         }
         itemBlacklist = parse(data.itemBlacklist, "itemBlacklist");
         entityBlacklist = parse(data.entityBlacklist, "entityBlacklist");
@@ -76,37 +66,39 @@ public class ConfigHandler {
             try {
                 result.add(new ResourceLocation(value));
             } catch (RuntimeException e) {
-                // ResourceLocationException extends IllegalArgumentException; skip the bad entry
-                // instead of dropping the whole file.
                 LOGGER.warn("Ignoring invalid entry \"{}\" in {} (expected \"namespace:path\")", raw, key);
             }
         }
         return result.isEmpty() ? Collections.emptySet() : result;
     }
 
-    private static void createDefaultConfig(File configFile) {
-        ConfigData defaultData = new ConfigData();
-        defaultData.itemBlacklist = new String[]{
+    private static ConfigData createDefaultData() {
+        ConfigData data = new ConfigData();
+        data.itemBlacklist = new String[]{
                 "cyclicmagic:storage_bag"
         };
-        defaultData.entityBlacklist = new String[]{
+        data.entityBlacklist = new String[]{
                 "minecraft:item_frame",
                 "minecraft:painting",
                 "minecraft:armor_stand",
                 "minecraft:item"
         };
-        defaultData.rightClickItems = new String[]{
+        data.rightClickItems = new String[]{
                 "tconstruct:shuriken",
                 "tconevo:tool_sceptre",
                 "plustic:laser_gun"
         };
-        defaultData.autoMineItems = new String[]{
+        data.autoMineItems = new String[]{
                 "minecraft:diamond_pickaxe",
                 "minecraft:diamond_axe",
                 "minecraft:diamond_shovel"
         };
+        return data;
+    }
+
+    private static void createDefaultConfig(File configFile) {
         try (Writer writer = Files.newBufferedWriter(configFile.toPath(), StandardCharsets.UTF_8)) {
-            GSON.toJson(defaultData, writer);
+            GSON.toJson(createDefaultData(), writer);
         } catch (IOException e) {
             LOGGER.error("Failed to create default config", e);
         }

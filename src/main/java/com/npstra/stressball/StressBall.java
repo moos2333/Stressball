@@ -10,6 +10,7 @@ import com.npstra.stressball.items.StressBallItem;
 import com.npstra.stressball.network.GuiStateHandler;
 import com.npstra.stressball.network.GuiStateMessage;
 import com.npstra.stressball.proxy.CommonProxy;
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.capabilities.CapabilityManager;
 import net.minecraftforge.fml.common.Mod;
@@ -53,14 +54,23 @@ public class StressBall {
 
     @Mod.EventBusSubscriber(modid = StressBall.MODID)
     public static class EventHandler {
-        /**
-         * Per-player tracking state lives in WeakHashMaps keyed by UUID, but those keys stay
-         * strongly reachable through the server's GameProfile cache, so entries (and the World
-         * reference held by MiningProgress) would otherwise survive until the server restarts.
-         */
         @SubscribeEvent
         public static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
-            UUID uuid = event.player.getUniqueID();
+            clearState(event.player);
+        }
+
+        @SubscribeEvent
+        public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
+            clearState(event.player);
+        }
+
+        @SubscribeEvent
+        public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+            clearState(event.player);
+        }
+
+        private static void clearState(EntityPlayer player) {
+            UUID uuid = player.getUniqueID();
             StressBallItem.clearState(uuid);
             PressureBallItem.clearState(uuid);
         }

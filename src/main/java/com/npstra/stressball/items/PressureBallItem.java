@@ -59,10 +59,9 @@ public class PressureBallItem extends Item implements IBauble {
     private static final int RIGHT_CLICK_INTERVAL = 2;
     private static final int MOVEMENT_COOLDOWN = 10;
     private static final double MOVEMENT_THRESHOLD = 0.001;
-    /** PlayerControllerMP#blockHitDelay: nothing happens for this many ticks after a block breaks. */
     private static final int BREAK_DELAY_TICKS = 5;
 
-    private static final Map<UUID, Integer> LAST_RIGHT_CLICK_TIME = new WeakHashMap<>();
+    private static final Map<UUID, Long> LAST_RIGHT_CLICK_TIME = new WeakHashMap<>();
     private static final Map<UUID, Vec3d> LAST_POSITION = new WeakHashMap<>();
     private static final Map<UUID, Integer> MOVEMENT_TIMER = new WeakHashMap<>();
     private static final Map<UUID, MiningProgress> MINING_PROGRESS = new WeakHashMap<>();
@@ -150,11 +149,12 @@ public class PressureBallItem extends Item implements IBauble {
         }
 
         if (ConfigHandler.isRightClickItem(id)) {
-            int lastTick = LAST_RIGHT_CLICK_TIME.getOrDefault(uuid, 0);
-            if (entityPlayer.ticksExisted - lastTick >= RIGHT_CLICK_INTERVAL
+            long now = entityPlayer.world.getTotalWorldTime();
+            long lastTick = LAST_RIGHT_CLICK_TIME.getOrDefault(uuid, 0L);
+            if (now - lastTick >= RIGHT_CLICK_INTERVAL
                     && !entityPlayer.getCooldownTracker().hasCooldown(mainhand.getItem())) {
                 processRightClickAttack(entityPlayer, mainhand);
-                LAST_RIGHT_CLICK_TIME.put(uuid, entityPlayer.ticksExisted);
+                LAST_RIGHT_CLICK_TIME.put(uuid, now);
             }
             return;
         }
@@ -202,7 +202,6 @@ public class PressureBallItem extends Item implements IBauble {
                 .expand(lookVec.x * ATTACK_RANGE, lookVec.y * ATTACK_RANGE, lookVec.z * ATTACK_RANGE)
                 .grow(1.0);
 
-        // Broad phase first: with nothing nearby (mining, idling) we skip the block trace entirely.
         List<Entity> entities = player.world.getEntitiesWithinAABBExcludingEntity(player, searchBox);
         if (entities.isEmpty()) return false;
 
@@ -254,7 +253,6 @@ public class PressureBallItem extends Item implements IBauble {
     private void tryMine(EntityPlayer player, UUID uuid, ItemStack mainhand, Vec3d eyePos, Vec3d endPos) {
         long now = player.world.getTotalWorldTime();
 
-        // Vanilla keeps clicking into a 5 tick void after every break (PlayerControllerMP#blockHitDelay).
         Long resumeAt = MINING_RESUME_TICK.get(uuid);
         if (resumeAt != null) {
             if (now <= resumeAt) return;
@@ -271,12 +269,8 @@ public class PressureBallItem extends Item implements IBauble {
 
         BlockPos pos = blockResult.getBlockPos();
         IBlockState state = player.world.getBlockState(pos);
-        // Eligibility still uses the item-level check, so the ball keeps refusing to grind away
-        // blocks the tool is not meant for (a pickaxe slowly eating the floor you stand on).
         if (!mainhand.canHarvestBlock(state) && mainhand.getDestroySpeed(state) <= 1.0F) return;
 
-        // Vanilla decides whether anything drops with Block#canHarvestBlock
-        // (ForgeHooks.canHarvestBlock), not with ItemStack#canHarvestBlock.
         boolean canHarvest = state.getBlock().canHarvestBlock(player.world, pos, player);
 
         MiningProgress progress = MINING_PROGRESS.get(uuid);
@@ -288,23 +282,17 @@ public class PressureBallItem extends Item implements IBauble {
             MINING_PROGRESS.put(uuid, progress);
         }
 
-        // Two pressure balls advance the same progress twice per tick; only the first may count.
         if (progress.lastTick == now) return;
         progress.lastTick = now;
 
-        // Vanilla burns one tick on the initial click of a block (clickBlock zeroes the progress).
         if (!progress.primed) {
             progress.primed = true;
             return;
         }
 
-        // Accumulate the very same value the client uses, so tool speed, Efficiency, Haste,
-        // Mining Fatigue and the underwater penalty all behave exactly like mining by hand.
         progress.damage += state.getPlayerRelativeBlockHardness(player, player.world, pos);
 
         if (progress.damage >= 1.0F) {
-            // World#destroyBlock drops unconditionally; passing the harvest flag makes blocks
-            // you cannot harvest break without items, exactly like PlayerInteractionManager.
             if (player.world.destroyBlock(pos, canHarvest)) {
                 mainhand.onBlockDestroyed(player.world, state, pos, player);
                 StressBallItem.swingArm(player);

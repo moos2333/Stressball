@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.12] - 2026-12-12
+
+### Fixed
+- Per-player state was only cleared on logout. After death or a dimension change the player entity is recreated with `ticksExisted` reset to zero, but the cached right-click timestamp survived — automatic right-click use stayed inactive until the new entity's tick counter caught up with the old value. State is now cleared on respawn and dimension change as well.
+- The right-click interval now uses world time instead of `ticksExisted`, so it is unaffected by entity recreation.
+- A malformed `config/stressball.json` used to leave every list empty, silently disabling the blacklists, right-click actions and auto-mining. It now falls back to the built-in defaults.
+
 ## [0.0.11] - 2026-11-21
 
 ### Fixed
