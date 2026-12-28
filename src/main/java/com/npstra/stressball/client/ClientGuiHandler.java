@@ -3,33 +3,33 @@ package com.npstra.stressball.client;
 import com.npstra.stressball.StressBall;
 import com.npstra.stressball.network.GuiStateMessage;
 import net.minecraft.client.Minecraft;
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraftforge.client.event.GuiOpenEvent;
+import net.minecraftforge.event.entity.EntityJoinWorldEvent;
+import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
-import net.minecraftforge.fml.common.gameevent.TickEvent;
 import net.minecraftforge.fml.relauncher.Side;
-import net.minecraftforge.fml.relauncher.SideOnly;
 
-@SideOnly(Side.CLIENT)
+@Mod.EventBusSubscriber(modid = StressBall.MODID, value = Side.CLIENT)
 public class ClientGuiHandler {
-    private static boolean lastGuiState = false;
-    private static boolean synced = false;
+    private static boolean lastGuiState;
 
     @SubscribeEvent
-    public void onClientTick(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) {
-            return;
-        }
+    public static void onGuiOpen(GuiOpenEvent event) {
         Minecraft mc = Minecraft.getMinecraft();
-        if (mc.player == null || mc.getConnection() == null) {
-            lastGuiState = false;
-            synced = false;
-            return;
-        }
+        if (mc.player == null || mc.getConnection() == null) return;
+        boolean open = event.getGui() != null;
+        if (open == lastGuiState) return;
+        lastGuiState = open;
+        StressBall.NETWORK.sendToServer(new GuiStateMessage(open));
+    }
 
-        boolean currentGuiOpen = mc.currentScreen != null;
-        if (!synced || currentGuiOpen != lastGuiState) {
-            synced = true;
-            lastGuiState = currentGuiOpen;
-            StressBall.NETWORK.sendToServer(new GuiStateMessage(currentGuiOpen));
-        }
+    @SubscribeEvent
+    public static void onEntityJoinWorld(EntityJoinWorldEvent event) {
+        if (!event.getWorld().isRemote || !(event.getEntity() instanceof EntityPlayer)) return;
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.player != event.getEntity() || mc.getConnection() == null) return;
+        lastGuiState = mc.currentScreen != null;
+        StressBall.NETWORK.sendToServer(new GuiStateMessage(lastGuiState));
     }
 }

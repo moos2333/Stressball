@@ -4,7 +4,6 @@ import com.npstra.stressball.capability.CapabilityHandler;
 import com.npstra.stressball.capability.GuiStateCapability;
 import com.npstra.stressball.capability.IGuiState;
 import com.npstra.stressball.capability.PlayerState;
-import com.npstra.stressball.client.ClientGuiHandler;
 import com.npstra.stressball.config.ConfigHandler;
 import com.npstra.stressball.network.GuiStateHandler;
 import com.npstra.stressball.network.GuiStateMessage;
@@ -39,10 +38,6 @@ public class StressBall {
         CapabilityManager.INSTANCE.register(IGuiState.class, new GuiStateCapability.Storage(), GuiStateCapability.Implementation::new);
         CapabilityManager.INSTANCE.register(PlayerState.class, new PlayerState.Storage(), PlayerState::new);
         MinecraftForge.EVENT_BUS.register(new CapabilityHandler());
-
-        if (event.getSide().isClient()) {
-            MinecraftForge.EVENT_BUS.register(new ClientGuiHandler());
-        }
 
         proxy.preInit(event);
     }

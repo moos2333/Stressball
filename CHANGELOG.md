@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.0.15] - 2026-12-28
+
+### Changed
+- Client GUI state is now driven by GUI and world-join events instead of a per-tick check, removing the last idle-time client overhead.
+- Target distance comparisons now use squared distances instead of square roots.
+
 ## [0.0.14] - 2026-12-28
 
 ### Changed

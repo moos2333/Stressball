@@ -193,7 +193,7 @@ public class PressureBallItem extends Item implements IBauble {
         if (entities.isEmpty()) return false;
 
         Entity targetEntity = null;
-        double closest = ATTACK_RANGE;
+        double closestSq = ATTACK_RANGE * ATTACK_RANGE;
 
         for (Entity entity : entities) {
             if (!entity.canBeCollidedWith() && !entity.canBeAttackedWithItem()) continue;
@@ -211,9 +211,9 @@ public class PressureBallItem extends Item implements IBauble {
             AxisAlignedBB entityBB = entity.getEntityBoundingBox().grow(entity.getCollisionBorderSize());
             RayTraceResult result = entityBB.calculateIntercept(eyePos, endPos);
             if (result != null) {
-                double dist = eyePos.distanceTo(result.hitVec);
-                if (dist < closest) {
-                    closest = dist;
+                double distSq = eyePos.squareDistanceTo(result.hitVec);
+                if (distSq < closestSq) {
+                    closestSq = distSq;
                     targetEntity = entity;
                 }
             }
@@ -222,7 +222,7 @@ public class PressureBallItem extends Item implements IBauble {
 
         RayTraceResult blockResult = player.world.rayTraceBlocks(eyePos, endPos, false, true, false);
         if (blockResult != null && blockResult.typeOfHit == RayTraceResult.Type.BLOCK
-                && eyePos.distanceTo(blockResult.hitVec) <= closest) {
+                && eyePos.squareDistanceTo(blockResult.hitVec) <= closestSq) {
             return false;
         }
 

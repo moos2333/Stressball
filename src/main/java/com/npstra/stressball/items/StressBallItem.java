@@ -153,7 +153,7 @@ public class StressBallItem extends Item implements IBauble {
         Vec3d endPos = eyePos.add(lookVec.scale(ATTACK_RANGE));
 
         Entity targetEntity = null;
-        double closest = ATTACK_RANGE;
+        double closestSq = ATTACK_RANGE * ATTACK_RANGE;
 
         for (Entity entity : entities) {
             if (!entity.canBeCollidedWith() && !entity.canBeAttackedWithItem()) continue;
@@ -167,9 +167,9 @@ public class StressBallItem extends Item implements IBauble {
             AxisAlignedBB entityBB = entity.getEntityBoundingBox().grow(entity.getCollisionBorderSize());
             RayTraceResult result = entityBB.calculateIntercept(eyePos, endPos);
             if (result != null) {
-                double dist = eyePos.distanceTo(result.hitVec);
-                if (dist < closest) {
-                    closest = dist;
+                double distSq = eyePos.squareDistanceTo(result.hitVec);
+                if (distSq < closestSq) {
+                    closestSq = distSq;
                     targetEntity = entity;
                 }
             }
@@ -178,7 +178,7 @@ public class StressBallItem extends Item implements IBauble {
 
         RayTraceResult blockHit = player.world.rayTraceBlocks(eyePos, endPos, false, true, false);
         if (blockHit != null && blockHit.typeOfHit == RayTraceResult.Type.BLOCK
-                && eyePos.distanceTo(blockHit.hitVec) <= closest) {
+                && eyePos.squareDistanceTo(blockHit.hitVec) <= closestSq) {
             return null;
         }
         return targetEntity;
