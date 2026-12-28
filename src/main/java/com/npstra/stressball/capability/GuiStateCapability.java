@@ -29,12 +29,15 @@ public class GuiStateCapability {
     }
 
     public static class Provider implements ICapabilityProvider {
-        private final IGuiState instance = new Implementation();
+        private final IGuiState guiState = new Implementation();
+        private final PlayerState playerState = new PlayerState();
         @Override public boolean hasCapability(Capability<?> capability, @Nullable EnumFacing facing) {
-            return capability == GUI_STATE;
+            return capability == GUI_STATE || capability == PlayerState.CAPABILITY;
         }
         @Override public <T> T getCapability(Capability<T> capability, @Nullable EnumFacing facing) {
-            return capability == GUI_STATE ? GUI_STATE.cast(instance) : null;
+            if (capability == GUI_STATE) return GUI_STATE.cast(guiState);
+            if (capability == PlayerState.CAPABILITY) return PlayerState.CAPABILITY.cast(playerState);
+            return null;
         }
     }
 

@@ -1,12 +1,13 @@
 package com.npstra.stressball.items;
 
 import baubles.api.BaubleType;
-import baubles.api.BaublesApi;
 import baubles.api.IBauble;
+import baubles.api.cap.BaublesCapabilities;
 import baubles.api.cap.IBaublesItemHandler;
 import com.npstra.stressball.StressBall;
 import com.npstra.stressball.capability.GuiStateCapability;
 import com.npstra.stressball.capability.IGuiState;
+import com.npstra.stressball.capability.PlayerState;
 import com.npstra.stressball.config.ConfigHandler;
 import net.minecraft.client.util.ITooltipFlag;
 import net.minecraft.creativetab.CreativeTabs;
@@ -43,8 +44,6 @@ import net.minecraftforge.fml.relauncher.SideOnly;
 
 import javax.annotation.Nullable;
 import java.util.List;
-import java.util.Map;
-import java.util.WeakHashMap;
 
 @Mod.EventBusSubscriber(modid = StressBall.MODID)
 public class StressBallItem extends Item implements IBauble {
@@ -54,9 +53,6 @@ public class StressBallItem extends Item implements IBauble {
     private static final double ATTACK_RANGE = 3.0;
     private static final double MOVEMENT_THRESHOLD = 0.001;
     private static final int STAND_DELAY = 2;
-
-    private static final Map<EntityPlayer, Position> LAST_POSITION = new WeakHashMap<>();
-    private static final Map<EntityPlayer, Integer> STAND_TIMER = new WeakHashMap<>();
 
     public StressBallItem() {
         setMaxStackSize(1);
@@ -89,32 +85,33 @@ public class StressBallItem extends Item implements IBauble {
         if (player.world.isRemote) return;
         if (!(player instanceof EntityPlayer)) return;
         EntityPlayer entityPlayer = (EntityPlayer) player;
+        PlayerState state = PlayerState.get(entityPlayer);
+        if (state == null) return;
 
-        Position lastPos = LAST_POSITION.get(entityPlayer);
         boolean moved = false;
-        if (lastPos != null) {
-            double dx = entityPlayer.posX - lastPos.x;
-            double dy = entityPlayer.posY - lastPos.y;
-            double dz = entityPlayer.posZ - lastPos.z;
+        if (state.stressPositioned) {
+            double dx = entityPlayer.posX - state.stressX;
+            double dy = entityPlayer.posY - state.stressY;
+            double dz = entityPlayer.posZ - state.stressZ;
             if (dx * dx + dy * dy + dz * dz > MOVEMENT_THRESHOLD) {
                 moved = true;
             }
-            lastPos.set(entityPlayer.posX, entityPlayer.posY, entityPlayer.posZ);
-        } else {
-            LAST_POSITION.put(entityPlayer, new Position(entityPlayer.posX, entityPlayer.posY, entityPlayer.posZ));
         }
+        state.stressX = entityPlayer.posX;
+        state.stressY = entityPlayer.posY;
+        state.stressZ = entityPlayer.posZ;
+        state.stressPositioned = true;
 
         IGuiState guiState = GuiStateCapability.get(entityPlayer);
         boolean guiOpen = guiState != null && guiState.isGuiOpen();
 
         if (moved || guiOpen) {
-            STAND_TIMER.put(entityPlayer, 0);
+            state.stressStandTimer = 0;
             return;
         }
 
-        int timer = STAND_TIMER.getOrDefault(entityPlayer, 0);
-        if (timer < STAND_DELAY) {
-            STAND_TIMER.put(entityPlayer, timer + 1);
+        if (state.stressStandTimer < STAND_DELAY) {
+            state.stressStandTimer++;
             return;
         }
 
@@ -198,28 +195,21 @@ public class StressBallItem extends Item implements IBauble {
         }
     }
 
-    public static void clearState(EntityPlayer player) {
-        LAST_POSITION.remove(player);
-        STAND_TIMER.remove(player);
-    }
-
-    public static void clearAllState() {
-        LAST_POSITION.clear();
-        STAND_TIMER.clear();
-    }
-
     @Override
     public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
         if (!world.isRemote) {
-            IBaublesItemHandler baubles = BaublesApi.getBaublesHandler(player);
+            IBaublesItemHandler baubles = player.getCapability(BaublesCapabilities.CAPABILITY_BAUBLES, null);
+            if (baubles == null) return new ActionResult<>(EnumActionResult.PASS, player.getHeldItem(hand));
+            baubles.setPlayer(player);
             ItemStack held = player.getHeldItem(hand);
             for (int i = 0; i < baubles.getSlots(); i++) {
                 if (baubles.getStackInSlot(i).isEmpty() && baubles.isItemValidForSlot(i, held, player)) {
                     baubles.setStackInSlot(i, held.copy());
                     held.setCount(0);
-                    break;
+                    return new ActionResult<>(EnumActionResult.SUCCESS, player.getHeldItem(hand));
                 }
             }
+            return new ActionResult<>(EnumActionResult.PASS, player.getHeldItem(hand));
         }
         return new ActionResult<>(EnumActionResult.SUCCESS, player.getHeldItem(hand));
     }
@@ -233,7 +223,8 @@ public class StressBallItem extends Item implements IBauble {
     public void onUnequipped(ItemStack itemstack, EntityLivingBase player) {
         player.playSound(SoundEvents.ITEM_ARMOR_EQUIP_DIAMOND, 0.75F, 2.0F);
         if (player instanceof EntityPlayer) {
-            clearState((EntityPlayer) player);
+            PlayerState state = PlayerState.get((EntityPlayer) player);
+            if (state != null) state.resetStressBall();
         }
     }
 

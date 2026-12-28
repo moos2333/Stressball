@@ -1,10 +1,11 @@
 package com.npstra.stressball.items;
 
 import baubles.api.BaubleType;
-import baubles.api.BaublesApi;
 import baubles.api.IBauble;
+import baubles.api.cap.BaublesCapabilities;
 import baubles.api.cap.IBaublesItemHandler;
 import com.npstra.stressball.StressBall;
+import com.npstra.stressball.capability.PlayerState;
 import com.npstra.stressball.config.ConfigHandler;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.resources.I18n;
@@ -44,9 +45,7 @@ import net.minecraftforge.fml.relauncher.SideOnly;
 
 import javax.annotation.Nullable;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
-import java.util.WeakHashMap;
 
 @Mod.EventBusSubscriber(modid = StressBall.MODID)
 public class PressureBallItem extends Item implements IBauble {
@@ -58,12 +57,6 @@ public class PressureBallItem extends Item implements IBauble {
     private static final int MOVEMENT_COOLDOWN = 10;
     private static final double MOVEMENT_THRESHOLD = 0.001;
     private static final int BREAK_DELAY_TICKS = 5;
-
-    private static final Map<EntityPlayer, Long> LAST_RIGHT_CLICK_TIME = new WeakHashMap<>();
-    private static final Map<EntityPlayer, Position> LAST_POSITION = new WeakHashMap<>();
-    private static final Map<EntityPlayer, Integer> MOVEMENT_TIMER = new WeakHashMap<>();
-    private static final Map<EntityPlayer, MiningProgress> MINING_PROGRESS = new WeakHashMap<>();
-    private static final Map<EntityPlayer, Long> MINING_RESUME_TICK = new WeakHashMap<>();
 
     public PressureBallItem() {
         setMaxStackSize(1);
@@ -96,9 +89,11 @@ public class PressureBallItem extends Item implements IBauble {
         if (player.world.isRemote) return;
         if (!(player instanceof EntityPlayer)) return;
         EntityPlayer entityPlayer = (EntityPlayer) player;
+        PlayerState state = PlayerState.get(entityPlayer);
+        if (state == null) return;
 
         if (entityPlayer.isSpectator() || entityPlayer.isPlayerSleeping()) {
-            MINING_PROGRESS.remove(entityPlayer);
+            state.miningProgress = null;
             return;
         }
 
@@ -106,66 +101,60 @@ public class PressureBallItem extends Item implements IBauble {
         ResourceLocation id = mainhand.isEmpty() ? null : mainhand.getItem().getRegistryName();
 
         if (ConfigHandler.isItemBlacklisted(id)) {
-            MINING_PROGRESS.remove(entityPlayer);
+            state.miningProgress = null;
             return;
         }
 
-        Position lastPos = LAST_POSITION.get(entityPlayer);
         boolean moved = false;
-        if (lastPos != null) {
-            double dx = entityPlayer.posX - lastPos.x;
-            double dy = entityPlayer.posY - lastPos.y;
-            double dz = entityPlayer.posZ - lastPos.z;
+        if (state.pressurePositioned) {
+            double dx = entityPlayer.posX - state.pressureX;
+            double dy = entityPlayer.posY - state.pressureY;
+            double dz = entityPlayer.posZ - state.pressureZ;
             if (dx * dx + dy * dy + dz * dz > MOVEMENT_THRESHOLD) {
                 moved = true;
             }
-            lastPos.set(entityPlayer.posX, entityPlayer.posY, entityPlayer.posZ);
-        } else {
-            LAST_POSITION.put(entityPlayer, new Position(entityPlayer.posX, entityPlayer.posY, entityPlayer.posZ));
         }
+        state.pressureX = entityPlayer.posX;
+        state.pressureY = entityPlayer.posY;
+        state.pressureZ = entityPlayer.posZ;
+        state.pressurePositioned = true;
 
         if (moved) {
-            MOVEMENT_TIMER.put(entityPlayer, MOVEMENT_COOLDOWN);
-            MINING_PROGRESS.remove(entityPlayer);
+            state.movementTimer = MOVEMENT_COOLDOWN;
+            state.miningProgress = null;
             return;
         }
 
-        Integer timer = MOVEMENT_TIMER.get(entityPlayer);
-        if (timer != null) {
-            if (timer > 0) {
-                MOVEMENT_TIMER.put(entityPlayer, timer - 1);
-                MINING_PROGRESS.remove(entityPlayer);
-                return;
-            } else {
-                MOVEMENT_TIMER.remove(entityPlayer);
-            }
+        if (state.movementTimer > 0) {
+            state.movementTimer--;
+            state.miningProgress = null;
+            return;
         }
 
         if (entityPlayer.isHandActive()) {
-            MINING_PROGRESS.remove(entityPlayer);
+            state.miningProgress = null;
             return;
         }
 
         if (ConfigHandler.isRightClickItem(id)) {
             long now = entityPlayer.world.getTotalWorldTime();
-            long lastTick = LAST_RIGHT_CLICK_TIME.getOrDefault(entityPlayer, 0L);
-            if (now - lastTick >= RIGHT_CLICK_INTERVAL
+            if (now - state.lastRightClickTick >= RIGHT_CLICK_INTERVAL
                     && !entityPlayer.getCooldownTracker().hasCooldown(mainhand.getItem())) {
                 processRightClickAttack(entityPlayer, mainhand);
-                LAST_RIGHT_CLICK_TIME.put(entityPlayer, now);
+                state.lastRightClickTick = now;
             }
             return;
         }
 
         if (!entityPlayer.onGround) {
-            MINING_PROGRESS.remove(entityPlayer);
+            state.miningProgress = null;
             return;
         }
 
         boolean canAttack = entityPlayer.getCooledAttackStrength(0.5F) >= 1.0F;
         boolean canMine = ConfigHandler.isAutoMineItem(id);
         if (!canAttack && !canMine) {
-            MINING_PROGRESS.remove(entityPlayer);
+            state.miningProgress = null;
             return;
         }
 
@@ -173,11 +162,11 @@ public class PressureBallItem extends Item implements IBauble {
         Vec3d lookVec = entityPlayer.getLook(1.0F);
         Vec3d endPos = eyePos.add(lookVec.scale(ATTACK_RANGE));
 
-        if (canAttack && performAutoAttack(entityPlayer, eyePos, lookVec, endPos)) {
+        if (canAttack && performAutoAttack(entityPlayer, state, eyePos, lookVec, endPos)) {
             return;
         }
         if (canMine) {
-            tryMine(entityPlayer, mainhand, eyePos, endPos);
+            tryMine(entityPlayer, state, mainhand, eyePos, endPos);
         }
     }
 
@@ -195,7 +184,7 @@ public class PressureBallItem extends Item implements IBauble {
         }
     }
 
-    private boolean performAutoAttack(EntityPlayer player, Vec3d eyePos, Vec3d lookVec, Vec3d endPos) {
+    private boolean performAutoAttack(EntityPlayer player, PlayerState state, Vec3d eyePos, Vec3d lookVec, Vec3d endPos) {
         AxisAlignedBB searchBox = player.getEntityBoundingBox()
                 .expand(lookVec.x * ATTACK_RANGE, lookVec.y * ATTACK_RANGE, lookVec.z * ATTACK_RANGE)
                 .grow(1.0);
@@ -244,40 +233,35 @@ public class PressureBallItem extends Item implements IBauble {
 
         player.attackTargetEntityWithCurrentItem(targetEntity);
         StressBallItem.swingArm(player);
-        MINING_PROGRESS.remove(player);
+        state.miningProgress = null;
         return true;
     }
 
-    private void tryMine(EntityPlayer player, ItemStack mainhand, Vec3d eyePos, Vec3d endPos) {
+    private void tryMine(EntityPlayer player, PlayerState state, ItemStack mainhand, Vec3d eyePos, Vec3d endPos) {
         long now = player.world.getTotalWorldTime();
-
-        Long resumeAt = MINING_RESUME_TICK.get(player);
-        if (resumeAt != null) {
-            if (now <= resumeAt) return;
-            MINING_RESUME_TICK.remove(player);
-        }
+        if (now <= state.miningResumeTick) return;
 
         RayTraceResult blockResult = player.world.rayTraceBlocks(eyePos, endPos, false, true, false);
         if (blockResult == null || blockResult.typeOfHit != RayTraceResult.Type.BLOCK) {
-            MINING_PROGRESS.remove(player);
+            state.miningProgress = null;
             return;
         }
 
         if (player.isCreative()) return;
 
         BlockPos pos = blockResult.getBlockPos();
-        IBlockState state = player.world.getBlockState(pos);
-        if (!mainhand.canHarvestBlock(state) && mainhand.getDestroySpeed(state) <= 1.0F) return;
+        IBlockState blockState = player.world.getBlockState(pos);
+        if (!mainhand.canHarvestBlock(blockState) && mainhand.getDestroySpeed(blockState) <= 1.0F) return;
 
-        boolean canHarvest = state.getBlock().canHarvestBlock(player.world, pos, player);
+        boolean canHarvest = blockState.getBlock().canHarvestBlock(player.world, pos, player);
 
-        MiningProgress progress = MINING_PROGRESS.get(player);
-        if (progress != null && !progress.matches(player.world, pos, state, mainhand)) {
+        PlayerState.MiningProgress progress = state.miningProgress;
+        if (progress != null && !progress.matches(pos, blockState, mainhand)) {
             progress = null;
         }
         if (progress == null) {
-            progress = new MiningProgress(player.world, pos, state, mainhand);
-            MINING_PROGRESS.put(player, progress);
+            progress = new PlayerState.MiningProgress(pos, blockState, mainhand);
+            state.miningProgress = progress;
         }
 
         if (progress.lastTick == now) return;
@@ -288,15 +272,15 @@ public class PressureBallItem extends Item implements IBauble {
             return;
         }
 
-        progress.damage += state.getPlayerRelativeBlockHardness(player, player.world, pos);
+        progress.damage += blockState.getPlayerRelativeBlockHardness(player, player.world, pos);
 
         if (progress.damage >= 1.0F) {
             if (player.world.destroyBlock(pos, canHarvest)) {
-                mainhand.onBlockDestroyed(player.world, state, pos, player);
+                mainhand.onBlockDestroyed(player.world, blockState, pos, player);
                 StressBallItem.swingArm(player);
             }
-            MINING_PROGRESS.remove(player);
-            MINING_RESUME_TICK.put(player, now + BREAK_DELAY_TICKS);
+            state.miningProgress = null;
+            state.miningResumeTick = now + BREAK_DELAY_TICKS;
         }
     }
 
@@ -310,34 +294,21 @@ public class PressureBallItem extends Item implements IBauble {
         return false;
     }
 
-    public static void clearState(EntityPlayer player) {
-        LAST_RIGHT_CLICK_TIME.remove(player);
-        LAST_POSITION.remove(player);
-        MOVEMENT_TIMER.remove(player);
-        MINING_PROGRESS.remove(player);
-        MINING_RESUME_TICK.remove(player);
-    }
-
-    public static void clearAllState() {
-        LAST_RIGHT_CLICK_TIME.clear();
-        LAST_POSITION.clear();
-        MOVEMENT_TIMER.clear();
-        MINING_PROGRESS.clear();
-        MINING_RESUME_TICK.clear();
-    }
-
     @Override
     public ActionResult<ItemStack> onItemRightClick(World world, EntityPlayer player, EnumHand hand) {
         if (!world.isRemote) {
-            IBaublesItemHandler baubles = BaublesApi.getBaublesHandler(player);
+            IBaublesItemHandler baubles = player.getCapability(BaublesCapabilities.CAPABILITY_BAUBLES, null);
+            if (baubles == null) return new ActionResult<>(EnumActionResult.PASS, player.getHeldItem(hand));
+            baubles.setPlayer(player);
             ItemStack held = player.getHeldItem(hand);
             for (int i = 0; i < baubles.getSlots(); i++) {
                 if (baubles.getStackInSlot(i).isEmpty() && baubles.isItemValidForSlot(i, held, player)) {
                     baubles.setStackInSlot(i, held.copy());
                     held.setCount(0);
-                    break;
+                    return new ActionResult<>(EnumActionResult.SUCCESS, player.getHeldItem(hand));
                 }
             }
+            return new ActionResult<>(EnumActionResult.PASS, player.getHeldItem(hand));
         }
         return new ActionResult<>(EnumActionResult.SUCCESS, player.getHeldItem(hand));
     }
@@ -351,7 +322,8 @@ public class PressureBallItem extends Item implements IBauble {
     public void onUnequipped(ItemStack itemstack, EntityLivingBase player) {
         player.playSound(SoundEvents.ITEM_ARMOR_EQUIP_DIAMOND, 0.75F, 2.0F);
         if (player instanceof EntityPlayer) {
-            clearState((EntityPlayer) player);
+            PlayerState state = PlayerState.get((EntityPlayer) player);
+            if (state != null) state.resetPressureBall();
         }
     }
 
@@ -363,27 +335,5 @@ public class PressureBallItem extends Item implements IBauble {
     @Override
     public boolean hasEffect(ItemStack stack) {
         return true;
-    }
-
-    private static class MiningProgress {
-        private final World world;
-        private final BlockPos pos;
-        private final IBlockState state;
-        private final ItemStack tool;
-        private float damage;
-        private long lastTick = Long.MIN_VALUE;
-        private boolean primed;
-
-        private MiningProgress(World world, BlockPos pos, IBlockState state, ItemStack tool) {
-            this.world = world;
-            this.pos = pos;
-            this.state = state;
-            this.tool = tool.copy();
-        }
-
-        private boolean matches(World world, BlockPos pos, IBlockState state, ItemStack tool) {
-            return this.world == world && this.pos.equals(pos) && this.state == state
-                    && ItemStack.areItemStacksEqual(this.tool, tool);
-        }
     }
 }

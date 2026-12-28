@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.0.14] - 2026-12-28
+
+### Changed
+- Replaced all seven static `WeakHashMap` state maps with a transient per-entity capability, so tracking state lives and dies with the player entity. This removes the reliance on `Entity#equals` (which compares entity IDs), eliminates `World` references held by mining progress, and drops the logout/respawn/dimension/server-stop cleanup events.
+- Position, timer and cooldown state now use primitive fields on the capability instead of boxed `Integer`/`Long` map values, removing per-tick allocations and map lookups.
+
+### Fixed
+- Right-click equipping now checks for the Baubles capability before accessing it and returns `PASS` when no slot is available, instead of throwing on entities without Baubles or swallowing vanilla right-clicks.
+- Added null guards for the server connection in the GUI state network message.
+
 ## [0.0.13] - 2026-12-28
 
 ### Fixed
