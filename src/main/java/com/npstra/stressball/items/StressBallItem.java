@@ -17,9 +17,7 @@ import net.minecraft.entity.item.EntityBoat;
 import net.minecraft.entity.item.EntityItemFrame;
 import net.minecraft.entity.item.EntityPainting;
 import net.minecraft.entity.passive.EntityHorse;
-import net.minecraft.entity.passive.EntityOcelot;
 import net.minecraft.entity.passive.EntityTameable;
-import net.minecraft.entity.passive.EntityWolf;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.init.SoundEvents;
@@ -46,7 +44,6 @@ import net.minecraftforge.fml.relauncher.SideOnly;
 import javax.annotation.Nullable;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.WeakHashMap;
 
 @Mod.EventBusSubscriber(modid = StressBall.MODID)
@@ -58,8 +55,8 @@ public class StressBallItem extends Item implements IBauble {
     private static final double MOVEMENT_THRESHOLD = 0.001;
     private static final int STAND_DELAY = 2;
 
-    private static final Map<UUID, Vec3d> LAST_POSITION = new WeakHashMap<>();
-    private static final Map<UUID, Integer> STAND_TIMER = new WeakHashMap<>();
+    private static final Map<EntityPlayer, Position> LAST_POSITION = new WeakHashMap<>();
+    private static final Map<EntityPlayer, Integer> STAND_TIMER = new WeakHashMap<>();
 
     public StressBallItem() {
         setMaxStackSize(1);
@@ -92,32 +89,32 @@ public class StressBallItem extends Item implements IBauble {
         if (player.world.isRemote) return;
         if (!(player instanceof EntityPlayer)) return;
         EntityPlayer entityPlayer = (EntityPlayer) player;
-        UUID uuid = entityPlayer.getUniqueID();
 
-        Vec3d currentPos = entityPlayer.getPositionVector();
-        Vec3d lastPos = LAST_POSITION.get(uuid);
+        Position lastPos = LAST_POSITION.get(entityPlayer);
         boolean moved = false;
         if (lastPos != null) {
-            double dx = currentPos.x - lastPos.x;
-            double dy = currentPos.y - lastPos.y;
-            double dz = currentPos.z - lastPos.z;
+            double dx = entityPlayer.posX - lastPos.x;
+            double dy = entityPlayer.posY - lastPos.y;
+            double dz = entityPlayer.posZ - lastPos.z;
             if (dx * dx + dy * dy + dz * dz > MOVEMENT_THRESHOLD) {
                 moved = true;
             }
+            lastPos.set(entityPlayer.posX, entityPlayer.posY, entityPlayer.posZ);
+        } else {
+            LAST_POSITION.put(entityPlayer, new Position(entityPlayer.posX, entityPlayer.posY, entityPlayer.posZ));
         }
-        LAST_POSITION.put(uuid, currentPos);
 
         IGuiState guiState = GuiStateCapability.get(entityPlayer);
         boolean guiOpen = guiState != null && guiState.isGuiOpen();
 
         if (moved || guiOpen) {
-            STAND_TIMER.put(uuid, 0);
+            STAND_TIMER.put(entityPlayer, 0);
             return;
         }
 
-        int timer = STAND_TIMER.getOrDefault(uuid, 0);
+        int timer = STAND_TIMER.getOrDefault(entityPlayer, 0);
         if (timer < STAND_DELAY) {
-            STAND_TIMER.put(uuid, timer + 1);
+            STAND_TIMER.put(entityPlayer, timer + 1);
             return;
         }
 
@@ -168,8 +165,6 @@ public class StressBallItem extends Item implements IBauble {
             if (entity instanceof EntityPainting) continue;
             if (entity instanceof EntityArmorStand) continue;
             if (entity instanceof EntityTameable && ((EntityTameable) entity).isTamed()) continue;
-            if (entity instanceof EntityWolf && ((EntityWolf) entity).isTamed()) continue;
-            if (entity instanceof EntityOcelot && ((EntityOcelot) entity).isTamed()) continue;
             if (entity instanceof EntityHorse && ((EntityHorse) entity).isTame()) continue;
 
             AxisAlignedBB entityBB = entity.getEntityBoundingBox().grow(entity.getCollisionBorderSize());
@@ -196,13 +191,21 @@ public class StressBallItem extends Item implements IBauble {
         if (player.world.isRemote) return;
         player.swingArm(EnumHand.MAIN_HAND);
         if (player instanceof EntityPlayerMP) {
-            ((EntityPlayerMP) player).connection.sendPacket(new SPacketAnimation(player, 0));
+            EntityPlayerMP mp = (EntityPlayerMP) player;
+            if (mp.connection != null) {
+                mp.connection.sendPacket(new SPacketAnimation(player, 0));
+            }
         }
     }
 
-    public static void clearState(UUID uuid) {
-        LAST_POSITION.remove(uuid);
-        STAND_TIMER.remove(uuid);
+    public static void clearState(EntityPlayer player) {
+        LAST_POSITION.remove(player);
+        STAND_TIMER.remove(player);
+    }
+
+    public static void clearAllState() {
+        LAST_POSITION.clear();
+        STAND_TIMER.clear();
     }
 
     @Override
@@ -229,7 +232,9 @@ public class StressBallItem extends Item implements IBauble {
     @Override
     public void onUnequipped(ItemStack itemstack, EntityLivingBase player) {
         player.playSound(SoundEvents.ITEM_ARMOR_EQUIP_DIAMOND, 0.75F, 2.0F);
-        clearState(player.getUniqueID());
+        if (player instanceof EntityPlayer) {
+            clearState((EntityPlayer) player);
+        }
     }
 
     @Override

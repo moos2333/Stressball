@@ -16,13 +16,12 @@ import net.minecraftforge.common.capabilities.CapabilityManager;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.SidedProxy;
 import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
+import net.minecraftforge.fml.common.event.FMLServerStoppedEvent;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.PlayerEvent;
 import net.minecraftforge.fml.common.network.NetworkRegistry;
 import net.minecraftforge.fml.common.network.simpleimpl.SimpleNetworkWrapper;
 import net.minecraftforge.fml.relauncher.Side;
-
-import java.util.UUID;
 
 @Mod(modid = StressBall.MODID, name = StressBall.NAME, version = StressBall.VERSION, dependencies = "required-after:baubles")
 public class StressBall {
@@ -52,6 +51,12 @@ public class StressBall {
         proxy.preInit(event);
     }
 
+    @Mod.EventHandler
+    public void onServerStopped(FMLServerStoppedEvent event) {
+        StressBallItem.clearAllState();
+        PressureBallItem.clearAllState();
+    }
+
     @Mod.EventBusSubscriber(modid = StressBall.MODID)
     public static class EventHandler {
         @SubscribeEvent
@@ -70,9 +75,8 @@ public class StressBall {
         }
 
         private static void clearState(EntityPlayer player) {
-            UUID uuid = player.getUniqueID();
-            StressBallItem.clearState(uuid);
-            PressureBallItem.clearState(uuid);
+            StressBallItem.clearState(player);
+            PressureBallItem.clearState(player);
         }
     }
 }

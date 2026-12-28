@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.0.13] - 2026-12-28
+
+### Fixed
+- Fixed a server crash when a bauble wearer had no network connection (e.g. AFK fake players): the arm swing packet is now only sent when `EntityPlayerMP#connection` is non-null.
+- Per-player state is now keyed by the player entity instead of UUID, so a fake player sharing a real player's UUID cannot corrupt movement, mining or right-click state. `WeakHashMap` keys also release automatically when entities are unloaded.
+- State maps are now cleared when the server stops, preventing stale world references and timestamps from carrying over between worlds.
+
+### Changed
+- Removed redundant `EntityWolf` / `EntityOcelot` checks (both already covered by `EntityTameable`).
+- Position tracking reuses a single mutable `Position` per player instead of allocating a `Vec3d` every tick.
+
 ## [0.0.12] - 2026-12-12
 
 ### Fixed
