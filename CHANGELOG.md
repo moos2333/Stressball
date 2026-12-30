@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.0.16] - 2026-12-30
+
+### Fixed
+- Client GUI state now uses the final, uncancelled `GuiOpenEvent` result, keeping the Stress Ball in sync when other mods cancel or redirect GUI opens and closes.
+- Removed unused NBT serialization code from the transient GUI state capability.
+
 ## [0.0.15] - 2026-12-28
 
 ### Changed

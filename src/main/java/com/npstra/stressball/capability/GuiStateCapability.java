@@ -2,7 +2,6 @@ package com.npstra.stressball.capability;
 
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.nbt.NBTBase;
-import net.minecraft.nbt.NBTTagByte;
 import net.minecraft.util.EnumFacing;
 import net.minecraftforge.common.capabilities.Capability;
 import net.minecraftforge.common.capabilities.CapabilityInject;
@@ -21,11 +20,9 @@ public class GuiStateCapability {
 
     public static class Storage implements Capability.IStorage<IGuiState> {
         @Override public NBTBase writeNBT(Capability<IGuiState> capability, IGuiState instance, EnumFacing side) {
-            return new NBTTagByte((byte) (instance.isGuiOpen() ? 1 : 0));
+            return null;
         }
-        @Override public void readNBT(Capability<IGuiState> capability, IGuiState instance, EnumFacing side, NBTBase nbt) {
-            instance.setGuiOpen(nbt instanceof NBTTagByte && ((NBTTagByte) nbt).getByte() == 1);
-        }
+        @Override public void readNBT(Capability<IGuiState> capability, IGuiState instance, EnumFacing side, NBTBase nbt) {}
     }
 
     public static class Provider implements ICapabilityProvider {

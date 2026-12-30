@@ -7,6 +7,7 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraftforge.client.event.GuiOpenEvent;
 import net.minecraftforge.event.entity.EntityJoinWorldEvent;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.relauncher.Side;
 
@@ -14,8 +15,9 @@ import net.minecraftforge.fml.relauncher.Side;
 public class ClientGuiHandler {
     private static boolean lastGuiState;
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onGuiOpen(GuiOpenEvent event) {
+        if (event.isCanceled()) return;
         Minecraft mc = Minecraft.getMinecraft();
         if (mc.player == null || mc.getConnection() == null) return;
         boolean open = event.getGui() != null;
