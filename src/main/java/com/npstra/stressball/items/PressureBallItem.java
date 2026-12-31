@@ -177,9 +177,11 @@ public class PressureBallItem extends Item implements IBauble {
             mainhand.setCount(count);
         } else {
             ActionResult<ItemStack> result = mainhand.getItem().onItemRightClick(player.world, player, EnumHand.MAIN_HAND);
-            ItemStack returned = result.getResult();
-            if (returned != mainhand) {
-                player.setHeldItem(EnumHand.MAIN_HAND, returned);
+            if (result != null) {
+                ItemStack returned = result.getResult();
+                if (returned != null && returned != mainhand) {
+                    player.setHeldItem(EnumHand.MAIN_HAND, returned);
+                }
             }
         }
     }

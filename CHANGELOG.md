@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.0.17] - 2026-12-31
+
+### Fixed
+- Pressure Ball no longer crashes the server tick when a configured right-click item returns a null `ActionResult` or a null result stack from `onItemRightClick`.
+
 ## [0.0.16] - 2026-12-30
 
 ### Fixed
